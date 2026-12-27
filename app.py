@@ -101,6 +101,24 @@ async def handle(ws):
 async def process_request(connection, request):
     if request.path in ("/", "/health"):
         return connection.respond(200, "ok\n")
+    if request.path == "/exit":
+        loop = asyncio.get_running_loop()
+        def probe():
+            device = get_device()
+            conn = device.dial_tls("tcp", "api.ipify.org:443", server_name="api.ipify.org", next_protos=["http/1.1"], timeout_millis=60000)
+            conn.write(b"GET /?format=json HTTP/1.1\r\nHost: api.ipify.org\r\nConnection: close\r\n\r\n")
+            data = b""
+            while True:
+                r = conn.read()
+                data += r.data
+                if r.eof:
+                    break
+            return data.decode(errors="replace")
+        try:
+            out = await loop.run_in_executor(None, probe)
+            return connection.respond(200, out[-200:] + "\n")
+        except Exception as e:
+            return connection.respond(502, f"exit probe failed: {e}\n")
     return None
 
 async def main():
