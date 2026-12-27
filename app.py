@@ -66,7 +66,7 @@ async def handle(ws):
         conn = None
         for attempt in range(3):
             try:
-                conn = await loop.run_in_executor(None, lambda: device.dial("tcp", f"{addr}:{port}", timeout_millis=20000))
+                conn = await loop.run_in_executor(None, lambda: device.dial("tcp", f"[{addr}]:{port}" if ":" in addr else f"{addr}:{port}", timeout_millis=20000))
                 break
             except Exception:
                 if attempt == 2:
