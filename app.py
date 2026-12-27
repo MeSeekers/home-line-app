@@ -1,0 +1,113 @@
+import asyncio, json, os, struct, threading, uuid as uuidlib
+import websockets
+from websockets.asyncio.server import serve
+
+UUID_BYTES = uuidlib.UUID(os.environ["VLESS_UUID"]).bytes
+PORT = int(os.environ.get("PORT", "8000"))
+
+# --- URnetwork device (lazy, thread-safe) ---
+_device = None
+_lock = threading.Lock()
+def get_device():
+    global _device
+    with _lock:
+        if _device is None:
+            os.environ["URNETWORK_CLIENT_JWT"] = os.environ["UR_JWT"]
+            os.environ.setdefault("URNETWORK_INSTANCE_ID", os.environ.get("UR_INSTANCE", str(uuidlib.uuid4())))
+            from client import local_device
+            ctx = local_device(connect=False)
+            _device = ctx.__enter__()
+            from urnetwork import raw
+            loc = os.environ.get("UR_LOCATION", '{"connect_location_id":{"best_available":true}}')
+            raw.urnet_device_set_connect_location(_device.handle, loc.encode())
+            print("device ready", flush=True)
+        return _device
+
+def parse_vless(data):
+    if len(data) < 24 or data[0] != 0:
+        return None
+    if data[1:17] != UUID_BYTES:
+        return None
+    i = 17
+    addon = data[i]; i += 1 + addon
+    cmd = data[i]; i += 1
+    if cmd != 1:
+        return None
+    port = struct.unpack(">H", data[i:i+2])[0]; i += 2
+    atyp = data[i]; i += 1
+    if atyp == 1:
+        addr = ".".join(str(b) for b in data[i:i+4]); i += 4
+    elif atyp == 2:
+        ln = data[i]; i += 1
+        addr = data[i:i+ln].decode(); i += ln
+    elif atyp == 3:
+        import ipaddress
+        addr = str(ipaddress.IPv6Address(data[i:i+16])); i += 16
+    else:
+        return None
+    return addr, port, data[i:]
+
+async def handle(ws):
+    try:
+        first = await asyncio.wait_for(ws.recv(), 30)
+    except Exception:
+        return
+    if isinstance(first, str):
+        first = first.encode()
+    parsed = parse_vless(first)
+    if not parsed:
+        await ws.close()
+        return
+    addr, port, payload = parsed
+    loop = asyncio.get_running_loop()
+    try:
+        device = await loop.run_in_executor(None, get_device)
+        conn = await loop.run_in_executor(None, lambda: device.dial("tcp", f"{addr}:{port}", timeout_millis=30000))
+    except Exception as e:
+        print("dial fail", addr, port, e, flush=True)
+        await ws.close()
+        return
+    await ws.send(bytes([0, 0]))
+    if payload:
+        await loop.run_in_executor(None, conn.write, payload)
+    async def ws_to_conn():
+        try:
+            async for msg in ws:
+                if isinstance(msg, str):
+                    msg = msg.encode()
+                await loop.run_in_executor(None, conn.write, msg)
+        except Exception:
+            pass
+        finally:
+            try: conn.close_write()
+            except Exception: pass
+    async def conn_to_ws():
+        try:
+            while True:
+                r = await loop.run_in_executor(None, conn.read)
+                if r.data:
+                    await ws.send(r.data)
+                if r.eof:
+                    break
+        except Exception:
+            pass
+        finally:
+            try: await ws.close()
+            except Exception: pass
+    await asyncio.gather(ws_to_conn(), conn_to_ws(), return_exceptions=True)
+    try: conn.close()
+    except Exception: pass
+
+async def process_request(connection, request):
+    if request.path in ("/", "/health"):
+        return connection.respond(200, "ok\n")
+    return None
+
+async def main():
+    threading.Thread(target=lambda: __import__("time").sleep(1) or get_device(), daemon=True).start()
+    async with serve(handle, "0.0.0.0", PORT, process_request=process_request, max_size=None):
+        print("listening", PORT, flush=True)
+        await asyncio.Future()
+
+if __name__ == "__main__":
+    asyncio.run(main())
