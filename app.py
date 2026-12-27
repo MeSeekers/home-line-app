@@ -148,9 +148,81 @@ async def main():
     from concurrent.futures import ThreadPoolExecutor
     asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=200))
     threading.Thread(target=lambda: __import__("time").sleep(1) or get_device(), daemon=True).start()
+    threading.Thread(target=_patrol, daemon=True).start()
     async with serve(handle, "0.0.0.0", PORT, process_request=process_request, max_size=None, ping_interval=20, ping_timeout=20):
         print("listening", PORT, flush=True)
         await asyncio.Future()
 
 if __name__ == "__main__":
     asyncio.run(main())
+
+# --- auto patrol: only residential exits, else no connection ---
+def _probe_ip(device):
+    conn = device.dial_tls("tcp", "api.ipify.org:443", server_name="api.ipify.org", next_protos=["http/1.1"], timeout_millis=30000)
+    conn.write(b"GET /?format=json HTTP/1.1\r\nHost: api.ipify.org\r\nConnection: close\r\n\r\n")
+    data = b""
+    while True:
+        r = conn.read(); data += r.data
+        if r.eof: break
+    import re
+    m = re.search(rb'"ip":"([\d.]+)"', data)
+    return m.group(1).decode() if m else None
+
+def _ip_clean(ip):
+    import urllib.request
+    info = json.load(urllib.request.urlopen(f"http://ip-api.com/json/{ip}?fields=countryCode,isp,proxy,hosting", timeout=20))
+    return info.get("countryCode") == "US" and not info.get("hosting") and not info.get("proxy"), info
+
+def _pin(device, cid):
+    from urnetwork import raw
+    loc = {"connect_location_id": {"client_id": cid}}
+    raw.urnet_device_set_connect_location(device.handle, json.dumps(loc).encode())
+
+def _providers():
+    import urllib.request
+    body = json.dumps({"specs": [{"location_id": "018bab1d-60e8-27a7-3757-6b11fd7e747c"}], "count": 60, "rank_mode": "quality"}).encode()
+    req = urllib.request.Request("https://api.bringyour.com/network/find-providers2", data=body,
+        headers={"Authorization": "Bearer " + os.environ["UR_JWT"], "Content-Type": "application/json"})
+    r = json.load(urllib.request.urlopen(req, timeout=30))
+    provs = r.get("providers", [])
+    provs.sort(key=lambda p: -p.get("estimated_bytes_per_second", 0))
+    return [p["client_id"] for p in provs if p.get("client_id")]
+
+def _patrol():
+    import time
+    fails = 0
+    while True:
+        time.sleep(600)
+        try:
+            device = get_device()
+            ip = _probe_ip(device)
+            clean, info = _ip_clean(ip) if ip else (False, {})
+            print("patrol", ip, info, flush=True)
+            if clean:
+                fails = 0; continue
+            fails += 1
+            if fails < 2: continue
+        except Exception as e:
+            print("patrol err", e, flush=True); fails += 1
+            if fails < 2: continue
+        # rescreen
+        found = False
+        try:
+            for cid in _providers()[:40]:
+                try:
+                    _pin(device, cid); time.sleep(4)
+                    ip = _probe_ip(device)
+                    if not ip: continue
+                    clean, info = _ip_clean(ip)
+                    print("try", cid, ip, info, flush=True)
+                    if clean:
+                        print("patrol pinned clean", cid, ip, flush=True)
+                        found = True; fails = 0; break
+                except Exception as e:
+                    print("try err", e, flush=True)
+        except Exception as e:
+            print("rescreen err", e, flush=True)
+        if not found:
+            _pin(device, "00000000-0000-0000-0000-000000000000")
+            print("patrol: no clean residential exit, disconnected", flush=True)
+            fails = 0
