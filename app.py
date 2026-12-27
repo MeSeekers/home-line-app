@@ -63,7 +63,15 @@ async def handle(ws):
     loop = asyncio.get_running_loop()
     try:
         device = await loop.run_in_executor(None, get_device)
-        conn = await loop.run_in_executor(None, lambda: device.dial("tcp", f"{addr}:{port}", timeout_millis=30000))
+        conn = None
+        for attempt in range(3):
+            try:
+                conn = await loop.run_in_executor(None, lambda: device.dial("tcp", f"{addr}:{port}", timeout_millis=20000))
+                break
+            except Exception:
+                if attempt == 2:
+                    raise
+                await asyncio.sleep(1)
     except Exception as e:
         print("dial fail", addr, port, e, flush=True)
         await ws.close()
@@ -124,7 +132,7 @@ async def process_request(connection, request):
 
 async def main():
     threading.Thread(target=lambda: __import__("time").sleep(1) or get_device(), daemon=True).start()
-    async with serve(handle, "0.0.0.0", PORT, process_request=process_request, max_size=None):
+    async with serve(handle, "0.0.0.0", PORT, process_request=process_request, max_size=None, ping_interval=20, ping_timeout=20):
         print("listening", PORT, flush=True)
         await asyncio.Future()
 
