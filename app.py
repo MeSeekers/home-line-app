@@ -7,16 +7,17 @@ PORT = int(os.environ.get("PORT", "8000"))
 
 # --- URnetwork device (lazy, thread-safe) ---
 _device = None
+_ctx = None
 _lock = threading.Lock()
 def get_device():
-    global _device
+    global _device, _ctx
     with _lock:
         if _device is None:
             os.environ["URNETWORK_CLIENT_JWT"] = os.environ["UR_JWT"]
             os.environ.setdefault("URNETWORK_INSTANCE_ID", os.environ.get("UR_INSTANCE", str(uuidlib.uuid4())))
             from client import local_device
-            ctx = local_device(connect=False)
-            _device = ctx.__enter__()
+            _ctx = local_device(connect=False)
+            _device = _ctx.__enter__()
             from urnetwork import raw
             loc = os.environ.get("UR_LOCATION", '{"connect_location_id":{"best_available":true}}')
             raw.urnet_device_set_connect_location(_device.handle, loc.encode())
