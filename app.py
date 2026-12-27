@@ -103,6 +103,27 @@ async def handle(ws):
 async def process_request(connection, request):
     if request.path in ("/", "/health"):
         return connection.respond(200, "ok\n")
+    if request.path.startswith("/pin"):
+        from urllib.parse import urlparse, parse_qs
+        q = parse_qs(urlparse(request.path).query)
+        if q.get("t", [""])[0] != os.environ.get("PIN_TOKEN", ""):
+            return connection.respond(403, "no\n")
+        cid = q.get("client_id", [""])[0]
+        loop = asyncio.get_running_loop()
+        def setloc():
+            device = get_device()
+            from urnetwork import raw
+            if cid == "us":
+                loc = {"connect_location_id": {"location_id": "018bab1d-60e8-27a7-3757-6b11fd7e747c"}}
+            else:
+                loc = {"connect_location_id": {"client_id": cid}}
+            raw.urnet_device_set_connect_location(device.handle, json.dumps(loc).encode())
+            return "pinned " + cid + "\n"
+        try:
+            out = await loop.run_in_executor(None, setloc)
+            return connection.respond(200, out)
+        except Exception as e:
+            return connection.respond(502, f"pin failed: {e}\n")
     if request.path == "/exit":
         loop = asyncio.get_running_loop()
         def probe():
