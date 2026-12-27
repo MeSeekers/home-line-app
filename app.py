@@ -144,18 +144,6 @@ async def process_request(connection, request):
             return connection.respond(502, f"exit probe failed: {e}\n")
     return None
 
-async def main():
-    from concurrent.futures import ThreadPoolExecutor
-    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=200))
-    threading.Thread(target=lambda: __import__("time").sleep(1) or get_device(), daemon=True).start()
-    threading.Thread(target=_patrol, daemon=True).start()
-    async with serve(handle, "0.0.0.0", PORT, process_request=process_request, max_size=None, ping_interval=20, ping_timeout=20):
-        print("listening", PORT, flush=True)
-        await asyncio.Future()
-
-if __name__ == "__main__":
-    asyncio.run(main())
-
 # --- auto patrol: only residential exits, else no connection ---
 def _probe_ip(device):
     conn = device.dial_tls("tcp", "api.ipify.org:443", server_name="api.ipify.org", next_protos=["http/1.1"], timeout_millis=30000)
@@ -226,3 +214,15 @@ def _patrol():
             _pin(device, "00000000-0000-0000-0000-000000000000")
             print("patrol: no clean residential exit, disconnected", flush=True)
             fails = 0
+
+async def main():
+    from concurrent.futures import ThreadPoolExecutor
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=200))
+    threading.Thread(target=lambda: __import__("time").sleep(1) or get_device(), daemon=True).start()
+    threading.Thread(target=_patrol, daemon=True).start()
+    async with serve(handle, "0.0.0.0", PORT, process_request=process_request, max_size=None, ping_interval=20, ping_timeout=20):
+        print("listening", PORT, flush=True)
+        await asyncio.Future()
+
+if __name__ == "__main__":
+    asyncio.run(main())
