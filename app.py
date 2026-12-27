@@ -124,6 +124,8 @@ async def process_request(connection, request):
     return None
 
 async def main():
+    from concurrent.futures import ThreadPoolExecutor
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=200))
     threading.Thread(target=lambda: __import__("time").sleep(1) or get_device(), daemon=True).start()
     async with serve(handle, "0.0.0.0", PORT, process_request=process_request, max_size=None, ping_interval=20, ping_timeout=20):
         print("listening", PORT, flush=True)
