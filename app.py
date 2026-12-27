@@ -63,15 +63,8 @@ async def handle(ws):
     loop = asyncio.get_running_loop()
     try:
         device = await loop.run_in_executor(None, get_device)
-        conn = None
-        for attempt in range(3):
-            try:
-                conn = await loop.run_in_executor(None, lambda: device.dial("tcp", f"[{addr}]:{port}" if ":" in addr else f"{addr}:{port}", timeout_millis=20000))
-                break
-            except Exception:
-                if attempt == 2:
-                    raise
-                await asyncio.sleep(1)
+        conn = await loop.run_in_executor(None, lambda: device.dial("tcp", f"[{addr}]:{port}" if ":" in addr else f"{addr}:{port}", timeout_millis=8000))
+        print("dial ok", addr, port, flush=True)
     except Exception as e:
         print("dial fail", addr, port, e, flush=True)
         await ws.close()
